@@ -13,6 +13,12 @@ import org.springframework.stereotype.Service;
 @Service
 public class TransactionService {
 
+  private static final java.util.Map<com.solance.assessment.domain.TransactionStatus, java.util.Set<com.solance.assessment.domain.TransactionStatus>> ALLOWED_TRANSITIONS = java.util.Map.of(
+          TransactionStatus.PENDING_APPROVAL, java.util.Set.of(TransactionStatus.SUBMITTED, TransactionStatus.CANCELLED),
+          TransactionStatus.SUBMITTED,        java.util.Set.of(TransactionStatus.PROCESSING),
+          TransactionStatus.PROCESSING,       java.util.Set.of(TransactionStatus.COMPLETED, TransactionStatus.FAILED)
+  );
+
   private final TransactionRepository transactionRepository;
 
   public TransactionService(TransactionRepository transactionRepository) {
@@ -47,13 +53,23 @@ public class TransactionService {
    * @throws PaymentException with INVALID_STATUS_TRANSITION if the transition is not allowed
    */
   public Transaction progressTransaction(UUID transactionId, TransactionStatus newStatus) {
-    // TODO: Implement this method
-    //
-    // 1. Look up the transaction by ID (throw TRANSACTION_NOT_FOUND if missing)
-    // 2. Check if the transition from current status to newStatus is valid
-    // 3. Update the status and set updatedAt to the current time
-    // 4. Save and return the updated transaction
+    Optional<Transaction> transaction = getTransaction(transactionId);
 
-    throw new UnsupportedOperationException("Not implemented yet");
+    if(transaction.isEmpty()){
+      throw new com.solance.assessment.exception.PaymentException(com.solance.assessment.exception.ErrorCode.TRANSACTION_NOT_FOUND, "Transaction not found");
+    }
+
+    Transaction tx = transaction.get();
+
+    java.util.Set<com.solance.assessment.domain.TransactionStatus> allowed = ALLOWED_TRANSITIONS.getOrDefault(tx.getStatus(), java.util.Set.of());
+    if (!allowed.contains(newStatus)) {
+      throw new PaymentException(ErrorCode.INVALID_STATUS_TRANSITION, "Invalid State Transition");
+    }
+
+    tx.setStatus(newStatus);
+    tx.setUpdatedAt(java.time.Instant.now());
+
+    transactionRepository.save(tx);
+    return tx;
   }
 }

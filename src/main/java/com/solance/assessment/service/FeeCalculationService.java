@@ -3,6 +3,8 @@ package com.solance.assessment.service;
 import com.solance.assessment.api.model.FeeQuoteResponse;
 import org.springframework.stereotype.Service;
 
+import static com.solance.assessment.exception.ErrorCode.INVALID_AMOUNT;
+
 /**
  * Calculates payment fees for domestic and cross-currency (FX) payments.
  *
@@ -25,46 +27,66 @@ import org.springframework.stereotype.Service;
 @Service
 public class FeeCalculationService {
 
-  static final long FLAT_FEE_MINOR_UNITS = 500L;
-  static final double FX_FEE_PERCENTAGE = 0.22;
-  static final int RATE_VALID_FOR_SECONDS = 45;
+    static final long FLAT_FEE_MINOR_UNITS = 500L;
+    static final double FX_FEE_PERCENTAGE = 0.22;
+    static final int RATE_VALID_FOR_SECONDS = 45;
 
-  // TODO: inject FxRateProvider via constructor injection
+    private final FxRateProvider fxRateProvider;
 
-  /**
-   * Calculate fees for a payment.
-   *
-   * @param amount payment amount in minor units (must be positive)
-   * @param fromCurrency source currency code (e.g., "EUR")
-   * @param toCurrency target currency code — null or blank for domestic payments
-   * @return fee calculation result
-   * @throws com.solance.assessment.exception.PaymentException with INVALID_AMOUNT if amount is not
-   *     positive or causes arithmetic overflow
-   * @throws com.solance.assessment.exception.PaymentException with INVALID_CURRENCY if the FX
-   *     currency pair is not supported
-   */
-  public FeeQuoteResponse calculateFee(long amount, String fromCurrency, String toCurrency) {
-    // TODO: Implement this method
-    //
-    // 1. Validate that amount > 0
-    //
-    // 2. Determine if this is a domestic or FX payment:
-    //    - Domestic: toCurrency is null, blank, or equals fromCurrency (case-insensitive)
-    //    - FX: toCurrency differs from fromCurrency
-    //
-    // 3. For domestic payments:
-    //    - fee = FLAT_FEE_MINOR_UNITS
-    //    - total = amount + fee  (use Math.addExact to catch overflow)
-    //    - return response with feeAmount and totalAmount only
-    //
-    // 4. For FX payments:
-    //    - fee = Math.round(amount * FX_FEE_PERCENTAGE / 100.0)
-    //    - total = amount + fee  (use Math.addExact to catch overflow)
-    //    - rate = get from FxRateProvider (throw INVALID_CURRENCY if not found)
-    //    - convertedAmount = Math.round(amount * rate)
-    //    - return response with all fields populated including exchangeRate,
-    //      feePercentage, rateValidForSeconds, and rateRefreshedAt
+    // TODO: inject FxRateProvider via constructor injection
+    public FeeCalculationService(
+            FxRateProvider fxRateProvider
+    ) {
+        this.fxRateProvider = fxRateProvider;
 
-    throw new UnsupportedOperationException("Not implemented yet");
-  }
+    }
+
+    /**
+     * Calculate fees for a payment.
+     *
+     * @param amount       payment amount in minor units (must be positive)
+     * @param fromCurrency source currency code (e.g., "EUR")
+     * @param toCurrency   target currency code — null or blank for domestic payments
+     * @return fee calculation result
+     * @throws com.solance.assessment.exception.PaymentException with INVALID_AMOUNT if amount is not
+     *                                                           positive or causes arithmetic overflow
+     * @throws com.solance.assessment.exception.PaymentException with INVALID_CURRENCY if the FX
+     *                                                           currency pair is not supported
+     */
+    public FeeQuoteResponse calculateFee(long amount, String fromCurrency, String toCurrency) {
+        // TODO: Implement this method
+        //
+        if (amount <= 0) {
+            throw new com.solance.assessment.exception.PaymentException(com.solance.assessment.exception.ErrorCode.INVALID_AMOUNT, "Amount must be greater than zero");
+        }
+
+        boolean isDomestic = toCurrency == null || toCurrency.equals(fromCurrency) || toCurrency.isBlank();
+
+
+        if (isDomestic) {
+            return FeeQuoteResponse.builder()
+                    .feeAmount(FLAT_FEE_MINOR_UNITS)
+                    .totalAmount(Math.addExact(amount, FLAT_FEE_MINOR_UNITS))
+                    .build();
+        } else {
+            long fee = Math.round(amount * FX_FEE_PERCENTAGE / 100.0);
+            long total = Math.addExact(amount, fee);
+            java.util.Optional<Double> rate = fxRateProvider.getRate(fromCurrency, toCurrency);
+            if (rate.isEmpty()) {
+                throw new com.solance.assessment.exception.PaymentException(com.solance.assessment.exception.ErrorCode.INVALID_CURRENCY, "No Rate Found for exchange currency pair");
+            }
+            long convertedAmount = Math.round(amount * rate.get());
+
+            return FeeQuoteResponse.builder()
+                    .feeAmount(fee)
+                    .totalAmount(total)
+                    .convertedAmount(convertedAmount)
+                    .exchangeRate(rate.get())
+                    .toCurrency(toCurrency)
+                    .feePercentage(FX_FEE_PERCENTAGE)
+                    .rateValidForSeconds(RATE_VALID_FOR_SECONDS)
+                    .rateRefreshedAt(java.time.Instant.now())
+                    .build();
+        }
+    }
 }
